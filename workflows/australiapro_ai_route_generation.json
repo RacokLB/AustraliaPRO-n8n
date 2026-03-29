@@ -1,0 +1,278 @@
+{
+  "name": "AustraliaPRO — Generación de Ruta Migratoria (IA)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "generate-migration-route",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "trigger-route",
+      "name": "Webhook — Generar Ruta",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [260, 480],
+      "webhookId": "generate-migration-route"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Consultorías" },
+        "id": "={{ $json.body.consultoria_record_id || $json.consultoria_record_id }}"
+      },
+      "id": "get-consultoria",
+      "name": "Airtable — Obtener Consultoría",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [520, 480],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// RECOPILAR INPUTS PARA EL MODELO DE IA\n// ══════════════════════════════════════════\n// Combina formulario diagnóstico + notas del agente\n// en un formato estructurado para el prompt\n\nconst input = $input.first().json;\n\n// En producción, viene de Airtable\n// En testing, usa datos de ejemplo\nconst formulario = input.fields?.formulario_diagnostico \n  || input.body?.formulario_diagnostico\n  || input.formulario_diagnostico\n  || JSON.stringify({\n    personal: { edad: 32, estado_civil: 'Casado/a', dependientes: 1, nivel_ingles: 'IELTS 6.5', pais_origen: 'Colombia', nacionalidad: 'Colombiana' },\n    academico: { nivel_estudios: 'Maestría', campo: 'Ingeniería de Software', institucion: 'Universidad de los Andes' },\n    laboral: { ocupacion: 'Desarrollador Full Stack', anios_experiencia: 8, codigo_anzsco: '261312' },\n    migratorio: { visas_previas: ['Visa de turismo (2023)'], rechazos: false, sponsor_disponible: false },\n    objetivos: { visa_deseada: 'Skilled Independent (subclass 189)', plazo: '12-18 meses', presupuesto: 'AUD 8,000 - 12,000' }\n  });\n\nconst notas = input.fields?.notas_sesion \n  || input.body?.notas_sesion\n  || input.notas_sesion\n  || 'Cliente con experiencia sólida en desarrollo web. Código ANZSCO 261312 en lista SOL. Nivel de inglés podría mejorar — recomendar PTE para subir a 7.0. Pareja con título en contabilidad, explorar puntos por partner skills. Prefiere Melbourne.';\n\nreturn [{\n  json: {\n    consultoria_id: input.fields?.consultoria_id || input.body?.consultoria_id || input.consultoria_id || 'CON-DEMO-001',\n    cliente_nombre: input.fields?.cliente_nombre || input.body?.cliente_nombre || input.cliente_nombre || 'Cliente Demo',\n    agente_nombre: input.fields?.agente_nombre || input.body?.agente_nombre || input.agente_nombre || 'Ana Martínez',\n    fecha_sesion: input.fields?.fecha_sesion || new Date().toISOString(),\n    tipo_consulta: input.fields?.tipo_consulta || input.body?.tipo_consulta || 'Inicial',\n    formulario_diagnostico: typeof formulario === 'string' ? formulario : JSON.stringify(formulario),\n    notas_sesion: notas\n  }\n}];"
+      },
+      "id": "prepare-inputs",
+      "name": "Preparar Inputs para IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [780, 480]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// CONSTRUIR PROMPT ESTRUCTURADO\n// ══════════════════════════════════════════\n// System prompt con reglas + formato obligatorio\n// User prompt con datos del cliente\n\nconst data = $input.first().json;\n\nconst systemPrompt = `Eres un consultor migratorio senior especializado en inmigración a Australia.\nTu tarea es generar una Ruta Migratoria personalizada.\n\n### Reglas:\n1. Basa recomendaciones en regulaciones vigentes del Department of Home Affairs.\n2. NO inventes requisitos ni puntajes. Si es incierto, indícalo.\n3. Estructura en fases claras con plazos estimados.\n4. Incluye evaluación de riesgos y plan de contingencia.\n5. Sé conservador en estimaciones de SkillSelect.\n6. Responde SIEMPRE en español.\n\n### Formato de salida:\n#### 1. RESUMEN EJECUTIVO\n[3-4 líneas con estrategia general]\n\n#### 2. EVALUACIÓN DE ELEGIBILIDAD\n- Visa recomendada (principal): [Subclass + nombre]\n- Visa alternativa: [Si aplica]\n- Puntaje estimado SkillSelect: [Desglose]\n- Gap identificado: [Si existe]\n\n#### 3. RUTA MIGRATORIA (FASES)\nPara cada fase: Nombre, Duración, Acciones, Documentos, Costo (AUD), Dependencias\n\n#### 4. EVALUACIÓN DE RIESGOS\n| Riesgo | Probabilidad | Impacto | Mitigación |\n\n#### 5. PLAN DE CONTINGENCIA\n[Visa alternativa o estrategia B]\n\n#### 6. PRÓXIMOS PASOS INMEDIATOS\n[3-5 acciones para los próximos 30 días]`;\n\nconst userPrompt = `### Datos del Cliente:\\n${data.formulario_diagnostico}\\n\\n### Observaciones del Agente:\\n${data.notas_sesion}\\n\\n### Contexto:\\n- Consultoría: ${data.consultoria_id}\\n- Agente: ${data.agente_nombre}\\n- Tipo: ${data.tipo_consulta}\\n\\nGenera la Ruta Migratoria personalizada.`;\n\nreturn [{\n  json: {\n    ...data,\n    system_prompt: systemPrompt,\n    user_prompt: userPrompt\n  }\n}];"
+      },
+      "id": "build-prompt",
+      "name": "Construir Prompt Estructurado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1060, 480]
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "model": { "__rl": true, "mode": "list", "value": "claude-sonnet-4-20250514" },
+        "messages": {
+          "values": [
+            { "content": "={{ $json.user_prompt }}" }
+          ]
+        },
+        "options": {
+          "systemMessage": "={{ $json.system_prompt }}",
+          "maxTokens": 4096,
+          "temperature": 0.3
+        }
+      },
+      "id": "anthropic-call",
+      "name": "Anthropic — Claude 3.5 Sonnet",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [1340, 360],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "model": "gpt-4o",
+        "messages": {
+          "values": [
+            { "role": "system", "content": "={{ $json.system_prompt }}" },
+            { "role": "user", "content": "={{ $json.user_prompt }}" }
+          ]
+        },
+        "options": { "maxTokens": 4096, "temperature": 0.3 }
+      },
+      "id": "openai-call",
+      "name": "OpenAI — GPT-4o (Fallback)",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1.8,
+      "position": [1340, 600],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// PARSEAR Y VALIDAR RESPUESTA DE IA\n// ══════════════════════════════════════════\n// Extrae el contenido generado y valida que\n// tenga las 6 secciones requeridas\n\nconst promptData = $('Construir Prompt Estructurado').first().json;\nlet rutaGenerada = '';\nlet modelUsed = 'simulado';\n\ntry {\n  // Intentar obtener de Anthropic\n  const anthropicResp = $('Anthropic — Claude 3.5 Sonnet').first().json;\n  rutaGenerada = anthropicResp.content?.[0]?.text || anthropicResp.message?.content || '';\n  modelUsed = 'claude-3.5-sonnet';\n} catch(e1) {\n  try {\n    // Intentar obtener de OpenAI\n    const openaiResp = $('OpenAI — GPT-4o (Fallback)').first().json;\n    rutaGenerada = openaiResp.choices?.[0]?.message?.content || '';\n    modelUsed = 'gpt-4o';\n  } catch(e2) {\n    // Ruta simulada para demo\n    modelUsed = 'simulado (demo)';\n    rutaGenerada = `#### 1. RESUMEN EJECUTIVO\\nBasándonos en el perfil del cliente —profesional con experiencia y código ANZSCO en la SOL— la estrategia recomendada es la visa Subclass 189 (Skilled Independent). Timeline estimado: 12-14 meses.\\n\\n#### 2. EVALUACIÓN DE ELEGIBILIDAD\\n- **Visa recomendada:** Subclass 189 — Skilled Independent\\n- **Visa alternativa:** Subclass 190 — Skilled Nominated (VIC)\\n- **Puntaje estimado:** 70-85 puntos\\n- **Gap:** Nivel de inglés (mejorar a IELTS 7.0 / PTE 65+)\\n\\n#### 3. RUTA MIGRATORIA (FASES)\\n**FASE 1 (Mes 1-2):** Preparación documental — AUD 945\\n**FASE 2 (Mes 3-5):** Skills Assessment ACS + PTE — AUD 200\\n**FASE 3 (Mes 6):** EOI en SkillSelect — AUD 0\\n**FASE 4 (Mes 6-10):** Espera de invitación\\n**FASE 5 (Mes 10-14):** Aplicación de visa — AUD 8,160\\n\\n#### 4. EVALUACIÓN DE RIESGOS\\n| Riesgo | Probabilidad | Impacto | Mitigación |\\n|---|---|---|---|\\n| No alcanzar PTE 65+ | Media | Alto | Preparación intensiva |\\n| Cambio en SOL | Baja | Crítico | Aplicar EOI pronto |\\n\\n#### 5. PLAN DE CONTINGENCIA\\nSubclass 190 con nominación de Victoria (VIC) como alternativa.\\n\\n#### 6. PRÓXIMOS PASOS INMEDIATOS\\n1. Inscribirse en curso PTE Academic\\n2. Solicitar cartas de experiencia laboral\\n3. Apostillar título de Maestría\\n4. Iniciar aplicación ACS\\n5. Evaluar skills de la pareja`;\n  }\n}\n\n// Validación: verificar que tenga las secciones clave\nconst requiredSections = ['RESUMEN EJECUTIVO', 'EVALUACIÓN DE ELEGIBILIDAD', 'RUTA MIGRATORIA', 'RIESGOS', 'CONTINGENCIA', 'PRÓXIMOS PASOS'];\nconst missingSections = requiredSections.filter(s => !rutaGenerada.toUpperCase().includes(s));\n\nreturn [{\n  json: {\n    consultoria_id: promptData.consultoria_id,\n    cliente_nombre: promptData.cliente_nombre,\n    agente_nombre: promptData.agente_nombre,\n    ruta_generada: rutaGenerada,\n    modelo_ia: modelUsed,\n    prompt_version: 'v1.0',\n    status_revision: 'Pendiente de Revisión',\n    secciones_completas: missingSections.length === 0,\n    secciones_faltantes: missingSections,\n    generada_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "parse-ai",
+      "name": "Parsear y Validar Respuesta IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1620, 480]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Rutas Migratorias" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ruta_generada": "={{ $json.ruta_generada }}",
+            "modelo_ia": "={{ $json.modelo_ia }}",
+            "prompt_version": "={{ $json.prompt_version }}",
+            "status_revision": "Pendiente de Revisión"
+          }
+        }
+      },
+      "id": "save-route",
+      "name": "Airtable — Guardar Ruta Migratoria",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1880, 360],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Consultorías" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": { "status": "Pendiente de Revisión" }
+        }
+      },
+      "id": "update-status",
+      "name": "Airtable — Status → Pendiente Revisión",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1880, 600],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "channel": "#consultoria-alerts",
+        "text": "=🔍 *Ruta Migratoria lista para revisión*\n\n📋 Consultoría: {{ $json.consultoria_id }}\n👤 Cliente: {{ $json.cliente_nombre }}\n🤖 Modelo: {{ $json.modelo_ia }}\n✅ Secciones completas: {{ $json.secciones_completas }}\n\nRevisa en Airtable y aprueba la ruta.",
+        "otherOptions": {}
+      },
+      "id": "slack-notify",
+      "name": "Slack — Notificar Agente",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [2140, 360],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "fromEmail": "consultoria@australiapro.com",
+        "toEmail": "={{ $('Preparar Inputs para IA').item.json.agente_email || 'agente@australiapro.com' }}",
+        "subject": "=🔍 Ruta Migratoria lista — {{ $json.consultoria_id }}",
+        "emailFormat": "html",
+        "html": "=<h2>Ruta Migratoria generada</h2><p>Cliente: {{ $json.cliente_nombre }}</p><p>Modelo: {{ $json.modelo_ia }}</p><p>Estado: {{ $json.status_revision }}</p><p><strong>Revisa y aprueba en Airtable.</strong></p>"
+      },
+      "id": "email-agent",
+      "name": "SendGrid — Email al Agente",
+      "type": "n8n-nodes-base.sendGrid",
+      "typeVersion": 1,
+      "position": [2140, 600],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"consultoria_id\": \"{{ $json.consultoria_id }}\",\n  \"modelo_ia\": \"{{ $json.modelo_ia }}\",\n  \"status_revision\": \"{{ $json.status_revision }}\",\n  \"secciones_completas\": {{ $json.secciones_completas }}\n}",
+        "options": { "responseCode": 201 }
+      },
+      "id": "route-response",
+      "name": "Respuesta (201)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2400, 480]
+    },
+    {
+      "parameters": {
+        "content": "## 🔵 TRIGGER\n\n**Webhook POST** `/generate-migration-route`\n\nSe llama después de que el agente finaliza la sesión y marca la consultoría como \"Finalizada\" en Airtable.\n\nRecibe: `consultoria_record_id` para obtener los datos de Airtable.",
+        "width": 320, "height": 240, "color": 4
+      },
+      "id": "note-trigger-ia",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, 260]
+    },
+    {
+      "parameters": {
+        "content": "## 📥 RECOPILACIÓN DE INPUTS\n\n**Airtable:** Obtiene el registro completo de la consultoría.\n\n**Preparar Inputs:** Extrae y estructura:\n- Formulario diagnóstico (datos del cliente)\n- Notas de la sesión (observaciones del agente)\n- Contexto (fecha, agente, tipo)\n\n**Construir Prompt:** Genera el system prompt con reglas + formato obligatorio y el user prompt con datos reales.",
+        "width": 420, "height": 280, "color": 6
+      },
+      "id": "note-inputs-ia",
+      "name": "Sticky Note1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [480, 200]
+    },
+    {
+      "parameters": {
+        "content": "## 🤖 MODELOS DE IA\n\n**Claude 3.5 Sonnet (Principal):**\n- Temperature: 0.3 (consistente)\n- Max tokens: 4096\n- Superior en instrucciones estructuradas\n\n**GPT-4o (Fallback):**\n- Se usa si Anthropic falla\n- Misma configuración\n\n⚠️ Ambos nodos desactivados — se requieren API keys en Credentials.",
+        "width": 340, "height": 320, "color": 1
+      },
+      "id": "note-models",
+      "name": "Sticky Note2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1220, 140]
+    },
+    {
+      "parameters": {
+        "content": "## ✅ VALIDACIÓN + CONTROL\n\n**Parsear Respuesta:** Extrae el texto generado y valida que contenga las 6 secciones obligatorias.\n\n**⚠️ HUMAN-IN-THE-LOOP:**\nLa ruta NUNCA se envía directamente al cliente.\nSe guarda con status **\"Pendiente de Revisión\"** para que el agente la apruebe o solicite ajustes.",
+        "width": 340, "height": 300, "color": 3
+      },
+      "id": "note-validation",
+      "name": "Sticky Note3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1520, 180]
+    },
+    {
+      "parameters": {
+        "content": "## 📤 PERSISTENCIA + NOTIFICACIÓN\n\n**Airtable (Ruta):** Guarda la ruta generada con metadata (modelo, versión de prompt, timestamp).\n\n**Airtable (Status):** Actualiza el status de la consultoría.\n\n**Slack + Email:** Avisa al agente que la ruta está lista para revisión.\n\nEl agente revisa en Airtable y:\n- ✅ Aprueba → Se envía al cliente\n- ✏️ Solicita ajuste → Re-genera\n- ❌ Rechaza → Redacta manualmente",
+        "width": 380, "height": 360, "color": 5
+      },
+      "id": "note-persist-ia",
+      "name": "Sticky Note4",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1800, 100]
+    }
+  ],
+  "connections": {
+    "Webhook — Generar Ruta": {
+      "main": [[{ "node": "Airtable — Obtener Consultoría", "type": "main", "index": 0 }]]
+    },
+    "Airtable — Obtener Consultoría": {
+      "main": [[{ "node": "Preparar Inputs para IA", "type": "main", "index": 0 }]]
+    },
+    "Preparar Inputs para IA": {
+      "main": [[{ "node": "Construir Prompt Estructurado", "type": "main", "index": 0 }]]
+    },
+    "Construir Prompt Estructurado": {
+      "main": [[
+        { "node": "Anthropic — Claude 3.5 Sonnet", "type": "main", "index": 0 },
+        { "node": "OpenAI — GPT-4o (Fallback)", "type": "main", "index": 0 }
+      ]]
+    },
+    "Anthropic — Claude 3.5 Sonnet": {
+      "main": [[{ "node": "Parsear y Validar Respuesta IA", "type": "main", "index": 0 }]]
+    },
+    "OpenAI — GPT-4o (Fallback)": {
+      "main": [[{ "node": "Parsear y Validar Respuesta IA", "type": "main", "index": 0 }]]
+    },
+    "Parsear y Validar Respuesta IA": {
+      "main": [[
+        { "node": "Airtable — Guardar Ruta Migratoria", "type": "main", "index": 0 },
+        { "node": "Airtable — Status → Pendiente Revisión", "type": "main", "index": 0 }
+      ]]
+    },
+    "Airtable — Guardar Ruta Migratoria": {
+      "main": [[
+        { "node": "Slack — Notificar Agente", "type": "main", "index": 0 },
+        { "node": "SendGrid — Email al Agente", "type": "main", "index": 0 }
+      ]]
+    },
+    "Slack — Notificar Agente": {
+      "main": [[{ "node": "Respuesta (201)", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1", "saveManualExecutions": true },
+  "tags": [{ "name": "AustraliaPRO" }, { "name": "IA" }]
+}

@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AustraliaPRO — Arquitectura del Sistema</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: 'Inter', sans-serif; background: #0f172a; color: #e2e8f0; min-height: 100vh; overflow-x: hidden; }
+    
+    .header { text-align: center; padding: 48px 24px 32px; position: relative; }
+    .header::after { content: ''; position: absolute; bottom: 0; left: 10%; right: 10%; height: 1px; background: linear-gradient(90deg, transparent, #3b82f6, transparent); }
+    .header h1 { font-size: 36px; font-weight: 800; background: linear-gradient(135deg, #60a5fa, #a78bfa, #f472b6); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 8px; }
+    .header p { font-size: 16px; color: #94a3b8; font-weight: 400; }
+    
+    .container { max-width: 1400px; margin: 0 auto; padding: 40px 24px; }
+    
+    /* Section titles */
+    .section-title { font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 3px; color: #64748b; margin-bottom: 24px; padding-left: 16px; border-left: 3px solid #3b82f6; }
+    
+    /* Architecture overview */
+    .arch-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; margin-bottom: 48px; }
+    .arch-card { background: linear-gradient(135deg, rgba(30,41,59,0.8), rgba(15,23,42,0.9)); border: 1px solid rgba(148,163,184,0.1); border-radius: 16px; padding: 28px; position: relative; overflow: hidden; transition: all 0.3s; }
+    .arch-card:hover { border-color: rgba(99,102,241,0.4); transform: translateY(-4px); box-shadow: 0 12px 40px rgba(0,0,0,0.3); }
+    .arch-card .icon { font-size: 36px; margin-bottom: 12px; }
+    .arch-card h3 { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
+    .arch-card p { font-size: 13px; color: #94a3b8; line-height: 1.6; }
+    .arch-card .badge { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; margin-top: 12px; }
+    .badge-blue { background: rgba(59,130,246,0.15); color: #60a5fa; border: 1px solid rgba(59,130,246,0.3); }
+    .badge-purple { background: rgba(139,92,246,0.15); color: #a78bfa; border: 1px solid rgba(139,92,246,0.3); }
+    .badge-green { background: rgba(34,197,94,0.15); color: #4ade80; border: 1px solid rgba(34,197,94,0.3); }
+    .badge-amber { background: rgba(245,158,11,0.15); color: #fbbf24; border: 1px solid rgba(245,158,11,0.3); }
+    
+    /* Flow diagrams */
+    .flow-section { margin-bottom: 56px; }
+    .flow-container { background: rgba(30,41,59,0.5); border: 1px solid rgba(148,163,184,0.08); border-radius: 20px; padding: 36px; position: relative; }
+    .flow-title { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
+    .flow-title .dot { width: 12px; height: 12px; border-radius: 50%; }
+    .flow-title h2 { font-size: 22px; font-weight: 700; }
+    .flow-title .tag { font-size: 11px; padding: 4px 12px; border-radius: 20px; font-weight: 600; }
+    
+    /* Nodes */
+    .flow-nodes { display: flex; align-items: flex-start; gap: 8px; overflow-x: auto; padding: 16px 0; flex-wrap: nowrap; }
+    .node { min-width: 140px; max-width: 160px; background: rgba(15,23,42,0.8); border: 1px solid rgba(148,163,184,0.12); border-radius: 12px; padding: 16px 14px; text-align: center; position: relative; flex-shrink: 0; transition: all 0.2s; }
+    .node:hover { border-color: rgba(99,102,241,0.4); transform: translateY(-2px); }
+    .node .n-icon { font-size: 24px; margin-bottom: 8px; }
+    .node .n-name { font-size: 11px; font-weight: 600; line-height: 1.3; color: #e2e8f0; }
+    .node .n-type { font-size: 9px; color: #64748b; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .node.disabled { opacity: 0.55; border-style: dashed; }
+    .node.disabled::after { content: '🔒'; position: absolute; top: 6px; right: 6px; font-size: 10px; }
+    .node.trigger { border-color: rgba(59,130,246,0.4); background: rgba(59,130,246,0.05); }
+    .node.code { border-color: rgba(168,85,247,0.3); background: rgba(168,85,247,0.04); }
+    .node.api { border-color: rgba(34,197,94,0.3); background: rgba(34,197,94,0.04); }
+    .node.ai { border-color: rgba(236,72,153,0.3); background: rgba(236,72,153,0.04); }
+    
+    .arrow { display: flex; align-items: center; justify-content: center; color: #475569; font-size: 18px; min-width: 24px; padding-top: 20px; }
+    
+    /* States */
+    .states-grid { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+    .state { padding: 10px 18px; border-radius: 10px; font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .state .s-dot { width: 8px; height: 8px; border-radius: 50%; }
+    
+    /* Airtable schema */
+    .tables-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; margin-top: 16px; }
+    .table-card { background: rgba(15,23,42,0.6); border: 1px solid rgba(148,163,184,0.1); border-radius: 14px; overflow: hidden; }
+    .table-header { padding: 14px 18px; font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+    .table-body { padding: 4px 18px 16px; }
+    .table-field { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(148,163,184,0.05); font-size: 12px; }
+    .table-field:last-child { border-bottom: none; }
+    .table-field .f-name { color: #cbd5e1; font-weight: 500; }
+    .table-field .f-type { color: #64748b; font-size: 10px; background: rgba(148,163,184,0.08); padding: 2px 8px; border-radius: 4px; }
+    .table-field .f-key { color: #fbbf24; font-size: 10px; background: rgba(245,158,11,0.1); padding: 2px 8px; border-radius: 4px; margin-left: 4px; }
+    
+    /* Legend */
+    .legend { display: flex; gap: 24px; flex-wrap: wrap; margin-top: 20px; padding: 16px 20px; background: rgba(15,23,42,0.5); border-radius: 12px; border: 1px solid rgba(148,163,184,0.05); }
+    .legend-item { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #94a3b8; }
+    .legend-item .l-box { width: 28px; height: 18px; border-radius: 4px; border: 1px solid; }
+    
+    /* Footer */
+    .footer { text-align: center; padding: 40px 24px; color: #475569; font-size: 12px; border-top: 1px solid rgba(148,163,184,0.05); margin-top: 40px; }
+    
+    @media (max-width: 900px) {
+      .arch-grid { grid-template-columns: repeat(2, 1fr); }
+      .tables-grid { grid-template-columns: 1fr; }
+      .flow-nodes { flex-wrap: wrap; justify-content: center; }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>🇦🇺 AustraliaPRO — Sistema de Consultoría Migratoria</h1>
+    <p>Arquitectura técnica del sistema de automatización • n8n Self-Hosted + Airtable + IA</p>
+  </div>
+
+  <div class="container">
+    <!-- Architecture Overview -->
+    <div class="section-title">COMPONENTES DEL SISTEMA</div>
+    <div class="arch-grid">
+      <div class="arch-card">
+        <div class="icon">⚡</div>
+        <h3>n8n (Orquestador)</h3>
+        <p>Self-hosted via Docker. Gestiona 3 workflows modulares con webhooks, crons y sub-workflows.</p>
+        <span class="badge badge-blue">Puerto 5679</span>
+      </div>
+      <div class="arch-card">
+        <div class="icon">📊</div>
+        <h3>Airtable (Base de Datos)</h3>
+        <p>4 tablas relacionadas: Clientes, Consultorías, Agentes y Rutas Migratorias con Linked Records.</p>
+        <span class="badge badge-green">CRUD vía API</span>
+      </div>
+      <div class="arch-card">
+        <div class="icon">🤖</div>
+        <h3>IA (Generación de Ruta)</h3>
+        <p>Claude 3.5 Sonnet (principal) + GPT-4o (fallback). Prompt estructurado con 6 secciones obligatorias.</p>
+        <span class="badge badge-purple">Human-in-the-loop</span>
+      </div>
+      <div class="arch-card">
+        <div class="icon">📡</div>
+        <h3>Integraciones</h3>
+        <p>Google Calendar + Meet, SendGrid/Postmark (email), Slack (alertas), Tally.so (formularios), Wix (checkout).</p>
+        <span class="badge badge-amber">6 APIs</span>
+      </div>
+    </div>
+
+    <!-- WORKFLOW 1: Main -->
+    <div class="flow-section">
+      <div class="flow-container">
+        <div class="flow-title">
+          <div class="dot" style="background:#3b82f6"></div>
+          <h2>Workflow 1 — Consultoría Migratoria (Main)</h2>
+          <span class="tag" style="background:rgba(59,130,246,0.15);color:#60a5fa;border:1px solid rgba(59,130,246,0.3)">17 nodos</span>
+        </div>
+        <div class="flow-nodes">
+          <div class="node trigger"><div class="n-icon">🔵</div><div class="n-name">Webhook Wix Purchase</div><div class="n-type">Trigger</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">🔄</div><div class="n-name">Convert Binary → JSON</div><div class="n-type">Transform</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">🔒</div><div class="n-name">Validar Firma HMAC</div><div class="n-type">Security</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">📋</div><div class="n-name">Normalizar Datos</div><div class="n-type">Code</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">🔍</div><div class="n-name">Buscar Duplicado</div><div class="n-type">Airtable</div></div>
+          <div class="arrow">→</div>
+          <div class="node disabled"><div class="n-icon">❓</div><div class="n-name">¿Cliente Existente?</div><div class="n-type">IF</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">🔍</div><div class="n-name">Buscar Agente</div><div class="n-type">Airtable</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">👤</div><div class="n-name">Asignar Agente (Round-Robin)</div><div class="n-type">Code</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">📅</div><div class="n-name">Google Calendar + Meet</div><div class="n-type">Google API</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">🔗</div><div class="n-name">Extraer Meet URL</div><div class="n-type">Code</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">💾</div><div class="n-name">Guardar en Airtable</div><div class="n-type">Airtable</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">✉️</div><div class="n-name">Preparar Email HTML</div><div class="n-type">Code</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">📧</div><div class="n-name">SendGrid Email</div><div class="n-type">SendGrid</div></div>
+          <div class="arrow">→</div>
+          <div class="node trigger"><div class="n-icon">✅</div><div class="n-name">Respuesta 201</div><div class="n-type">Response</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- WORKFLOW 2: AI -->
+    <div class="flow-section">
+      <div class="flow-container">
+        <div class="flow-title">
+          <div class="dot" style="background:#a78bfa"></div>
+          <h2>Workflow 2 — Generación de Ruta Migratoria (IA)</h2>
+          <span class="tag" style="background:rgba(139,92,246,0.15);color:#a78bfa;border:1px solid rgba(139,92,246,0.3)">12 nodos</span>
+        </div>
+        <div class="flow-nodes">
+          <div class="node trigger"><div class="n-icon">🔵</div><div class="n-name">Webhook Generar Ruta</div><div class="n-type">Trigger</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">📊</div><div class="n-name">Obtener Consultoría</div><div class="n-type">Airtable</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">📥</div><div class="n-name">Preparar Inputs IA</div><div class="n-type">Code</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">🧠</div><div class="n-name">Construir Prompt</div><div class="n-type">Code</div></div>
+          <div class="arrow">→</div>
+          <div class="node ai disabled"><div class="n-icon">🟣</div><div class="n-name">Claude 3.5 Sonnet</div><div class="n-type">Anthropic</div></div>
+          <div class="arrow" style="font-size:12px;color:#64748b">fallback↓</div>
+          <div class="node ai disabled"><div class="n-icon">🟢</div><div class="n-name">GPT-4o</div><div class="n-type">OpenAI</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">✅</div><div class="n-name">Parsear + Validar</div><div class="n-type">Code</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">💾</div><div class="n-name">Guardar Ruta</div><div class="n-type">Airtable</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">💬</div><div class="n-name">Slack Notificar</div><div class="n-type">Slack</div></div>
+          <div class="arrow">→</div>
+          <div class="node trigger"><div class="n-icon">📤</div><div class="n-name">Respuesta 201</div><div class="n-type">Response</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- WORKFLOW 3: Exceptions -->
+    <div class="flow-section">
+      <div class="flow-container">
+        <div class="flow-title">
+          <div class="dot" style="background:#f59e0b"></div>
+          <h2>Workflow 3 — No-Shows, Reprogramaciones & Derivaciones</h2>
+          <span class="tag" style="background:rgba(245,158,11,0.15);color:#fbbf24;border:1px solid rgba(245,158,11,0.3)">3 sub-flujos</span>
+        </div>
+        
+        <p style="font-size:13px;color:#94a3b8;margin-bottom:20px;font-weight:500">Sub-flujo A: Detección automática de No-Shows</p>
+        <div class="flow-nodes" style="margin-bottom:28px">
+          <div class="node trigger"><div class="n-icon">⏰</div><div class="n-name">Cron (5 min)</div><div class="n-type">Schedule</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">🔍</div><div class="n-name">Buscar No-Shows (+15min)</div><div class="n-type">Airtable</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">🔢</div><div class="n-name">Verificar # No-Shows</div><div class="n-type">Code</div></div>
+          <div class="arrow">→</div>
+          <div class="node"><div class="n-icon">❓</div><div class="n-name">¿2do No-Show?</div><div class="n-type">IF</div></div>
+          <div class="arrow" style="flex-direction:column;font-size:11px"><span style="color:#ef4444">Sí →</span><span style="color:#f59e0b;margin-top:4px">No →</span></div>
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div class="node" style="border-color:rgba(239,68,68,0.3);background:rgba(239,68,68,0.04)"><div class="n-icon">🔴</div><div class="n-name">Cancelar + Email Final</div><div class="n-type">2do Strike</div></div>
+            <div class="node" style="border-color:rgba(245,158,11,0.3);background:rgba(245,158,11,0.04)"><div class="n-icon">🟡</div><div class="n-name">Reprogramar + Warning</div><div class="n-type">1er Strike</div></div>
+          </div>
+        </div>
+        
+        <p style="font-size:13px;color:#94a3b8;margin-bottom:20px;font-weight:500">Sub-flujo B: Reprogramación Manual</p>
+        <div class="flow-nodes" style="margin-bottom:28px">
+          <div class="node trigger"><div class="n-icon">📅</div><div class="n-name">Webhook Reprogramar</div><div class="n-type">POST</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">✅</div><div class="n-name">Validar Fecha</div><div class="n-type">Code</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">🗑️</div><div class="n-name">Borrar Evento Anterior</div><div class="n-type">Calendar</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">📅</div><div class="n-name">Crear Nuevo Evento</div><div class="n-type">Calendar</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">💾</div><div class="n-name">Actualizar Airtable</div><div class="n-type">Airtable</div></div>
+          <div class="arrow">→</div>
+          <div class="node trigger"><div class="n-icon">✅</div><div class="n-name">Respuesta 200</div><div class="n-type">Response</div></div>
+        </div>
+
+        <p style="font-size:13px;color:#94a3b8;margin-bottom:20px;font-weight:500">Sub-flujo C: Derivaciones a Equipos Especializados</p>
+        <div class="flow-nodes">
+          <div class="node trigger"><div class="n-icon">🔀</div><div class="n-name">Webhook Derivar</div><div class="n-type">POST</div></div>
+          <div class="arrow">→</div>
+          <div class="node code"><div class="n-icon">📂</div><div class="n-name">Clasificar Tipo</div><div class="n-type">Code</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">💾</div><div class="n-name">Airtable — Derivar</div><div class="n-type">Airtable</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">💬</div><div class="n-name">Slack → Equipo</div><div class="n-type">Slack</div></div>
+          <div class="arrow">→</div>
+          <div class="node api disabled"><div class="n-icon">📧</div><div class="n-name">Email Cliente</div><div class="n-type">SendGrid</div></div>
+          <div class="arrow">→</div>
+          <div class="node trigger"><div class="n-icon">✅</div><div class="n-name">Respuesta 200</div><div class="n-type">Response</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- State Machine -->
+    <div class="flow-section">
+      <div class="section-title">MÁQUINA DE ESTADOS — CONSULTORÍA</div>
+      <div class="flow-container">
+        <div class="states-grid">
+          <div class="state" style="background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.2)"><div class="s-dot" style="background:#3b82f6"></div>Creado</div>
+          <div class="arrow">→</div>
+          <div class="state" style="background:rgba(99,102,241,0.1);border:1px solid rgba(99,102,241,0.2)"><div class="s-dot" style="background:#6366f1"></div>Datos Completados</div>
+          <div class="arrow">→</div>
+          <div class="state" style="background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.2)"><div class="s-dot" style="background:#22c55e"></div>Confirmado</div>
+          <div class="arrow">→</div>
+          <div class="state" style="background:rgba(168,85,247,0.1);border:1px solid rgba(168,85,247,0.2)"><div class="s-dot" style="background:#a855f7"></div>Finalizado</div>
+          <div class="arrow">→</div>
+          <div class="state" style="background:rgba(236,72,153,0.1);border:1px solid rgba(236,72,153,0.2)"><div class="s-dot" style="background:#ec4899"></div>Ruta Generada</div>
+          <div class="arrow">→</div>
+          <div class="state" style="background:rgba(20,184,166,0.1);border:1px solid rgba(20,184,166,0.2)"><div class="s-dot" style="background:#14b8a6"></div>Seguimiento</div>
+        </div>
+        <div class="states-grid" style="margin-top:12px">
+          <div class="state" style="background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.2)"><div class="s-dot" style="background:#f59e0b"></div>Reprogramado</div>
+          <div class="state" style="background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.2)"><div class="s-dot" style="background:#ef4444"></div>Cancelado — No-Show</div>
+          <div class="state" style="background:rgba(249,115,22,0.1);border:1px solid rgba(249,115,22,0.2)"><div class="s-dot" style="background:#f97316"></div>Derivado</div>
+          <div class="state" style="background:rgba(107,114,128,0.1);border:1px solid rgba(107,114,128,0.2)"><div class="s-dot" style="background:#6b7280"></div>Pendiente Revisión</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Airtable Schema -->
+    <div class="flow-section">
+      <div class="section-title">ESQUEMA AIRTABLE — BASE DE DATOS</div>
+      <div class="tables-grid">
+        <div class="table-card">
+          <div class="table-header" style="background:linear-gradient(135deg,rgba(59,130,246,0.15),rgba(59,130,246,0.05))">👤 Clientes</div>
+          <div class="table-body">
+            <div class="table-field"><span class="f-name">email</span><div><span class="f-type">Email</span><span class="f-key">PK</span></div></div>
+            <div class="table-field"><span class="f-name">nombre</span><span class="f-type">Text</span></div>
+            <div class="table-field"><span class="f-name">telefono</span><span class="f-type">Phone</span></div>
+            <div class="table-field"><span class="f-name">pais_origen</span><span class="f-type">Text</span></div>
+            <div class="table-field"><span class="f-name">fuente_captacion</span><span class="f-type">Select</span></div>
+            <div class="table-field"><span class="f-name">consultorias</span><span class="f-type">Link → Consultorías</span></div>
+          </div>
+        </div>
+        <div class="table-card">
+          <div class="table-header" style="background:linear-gradient(135deg,rgba(34,197,94,0.15),rgba(34,197,94,0.05))">📅 Consultorías</div>
+          <div class="table-body">
+            <div class="table-field"><span class="f-name">consultoria_id</span><div><span class="f-type">Text</span><span class="f-key">PK</span></div></div>
+            <div class="table-field"><span class="f-name">status</span><span class="f-type">Select (10 estados)</span></div>
+            <div class="table-field"><span class="f-name">fecha_sesion</span><span class="f-type">DateTime</span></div>
+            <div class="table-field"><span class="f-name">meet_url</span><span class="f-type">URL</span></div>
+            <div class="table-field"><span class="f-name">no_show_count</span><span class="f-type">Number</span></div>
+            <div class="table-field"><span class="f-name">agente</span><span class="f-type">Link → Agentes</span></div>
+            <div class="table-field"><span class="f-name">cliente</span><span class="f-type">Link → Clientes</span></div>
+            <div class="table-field"><span class="f-name">ruta</span><span class="f-type">Link → Rutas</span></div>
+          </div>
+        </div>
+        <div class="table-card">
+          <div class="table-header" style="background:linear-gradient(135deg,rgba(168,85,247,0.15),rgba(168,85,247,0.05))">🧑‍💼 Agentes</div>
+          <div class="table-body">
+            <div class="table-field"><span class="f-name">nombre</span><span class="f-type">Text</span></div>
+            <div class="table-field"><span class="f-name">email</span><span class="f-type">Email</span></div>
+            <div class="table-field"><span class="f-name">calendario_id</span><span class="f-type">Text</span></div>
+            <div class="table-field"><span class="f-name">especialidad</span><span class="f-type">Multi-Select</span></div>
+            <div class="table-field"><span class="f-name">carga_actual</span><span class="f-type">Number</span></div>
+            <div class="table-field"><span class="f-name">max_carga_semanal</span><span class="f-type">Number</span></div>
+            <div class="table-field"><span class="f-name">activo</span><span class="f-type">Checkbox</span></div>
+          </div>
+        </div>
+        <div class="table-card">
+          <div class="table-header" style="background:linear-gradient(135deg,rgba(236,72,153,0.15),rgba(236,72,153,0.05))">🗺️ Rutas Migratorias</div>
+          <div class="table-body">
+            <div class="table-field"><span class="f-name">ruta_generada</span><span class="f-type">Long Text</span></div>
+            <div class="table-field"><span class="f-name">modelo_ia</span><span class="f-type">Text</span></div>
+            <div class="table-field"><span class="f-name">prompt_version</span><span class="f-type">Text</span></div>
+            <div class="table-field"><span class="f-name">status_revision</span><span class="f-type">Select</span></div>
+            <div class="table-field"><span class="f-name">consultoria</span><span class="f-type">Link → Consultorías</span></div>
+            <div class="table-field"><span class="f-name">aprobada_por</span><span class="f-type">Text</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Legend -->
+    <div class="legend">
+      <div class="legend-item"><div class="l-box" style="background:rgba(59,130,246,0.1);border-color:rgba(59,130,246,0.4)"></div>Trigger / Response</div>
+      <div class="legend-item"><div class="l-box" style="background:rgba(168,85,247,0.1);border-color:rgba(168,85,247,0.4)"></div>Code (JavaScript)</div>
+      <div class="legend-item"><div class="l-box" style="background:rgba(34,197,94,0.1);border-color:rgba(34,197,94,0.4)"></div>API Externa</div>
+      <div class="legend-item"><div class="l-box" style="background:rgba(236,72,153,0.1);border-color:rgba(236,72,153,0.4)"></div>IA (LLM)</div>
+      <div class="legend-item"><div class="l-box" style="background:rgba(100,116,139,0.1);border-color:rgba(100,116,139,0.4);border-style:dashed;position:relative"><span style="position:absolute;right:-2px;top:-4px;font-size:8px">🔒</span></div>Desactivado (requiere credentials)</div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <p>AustraliaPRO — Propuesta Técnica de Automatización • Generado el <script>document.write(new Date().toLocaleDateString('es-ES', {year:'numeric',month:'long',day:'numeric'}))</script></p>
+    <p>Powered by n8n (Self-Hosted) • Airtable • Google Workspace • Anthropic/OpenAI • SendGrid • Slack</p>
+  </div>
+</body>
+</html>

@@ -1,0 +1,418 @@
+{
+  "name": "AustraliaPRO — Consultoría Migratoria (Main Workflow)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wix-purchase",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wix-webhook",
+      "name": "Webhook Wix Purchase",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [260, 460],
+      "webhookId": "wix-purchase"
+    },
+    {
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "event": "newRow",
+        "baseId": "={{ $env.AIRTABLE_BASE_ID }}",
+        "tableId": "Consultorías",
+        "options": {
+          "formulaFilter": "AND({status} = 'Creado', {fuente} = 'Manual')"
+        }
+      },
+      "id": "airtable-trigger",
+      "name": "Airtable — Registro Manual",
+      "type": "n8n-nodes-base.airtableTrigger",
+      "typeVersion": 1,
+      "position": [260, 700],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "mode": "binaryToJson",
+        "sourceKey": "data",
+        "options": {}
+      },
+      "id": "convert-binary",
+      "name": "Convertir Binary a JSON",
+      "type": "n8n-nodes-base.moveBinaryData",
+      "typeVersion": 1.1,
+      "position": [520, 460]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// VALIDACIÓN DE FIRMA HMAC (Wix Webhook)\n// ══════════════════════════════════════════\n// En PRODUCCIÓN: Valida la firma X-Wix-Signature\n// En TESTING: Pasa los datos directamente\n\nconst inputData = $input.first().json;\n\n// Detectar modo\nlet webhookSecret = 'test-secret';\ntry { webhookSecret = $env.WIX_WEBHOOK_SECRET || 'test-secret'; } catch(e) {}\n\nconst isTestMode = (webhookSecret === 'test-secret' || webhookSecret === 'your-wix-webhook-secret');\n\nif (isTestMode) {\n  // MODO TEST: Pasar datos directamente\n  return [{ json: { ...inputData, _validated: true, _mode: 'test' } }];\n}\n\n// MODO PRODUCCIÓN: Validar firma HMAC-SHA256\nconst crypto = require('crypto');\nconst headers = inputData.headers || {};\nconst signature = headers['x-wix-signature'] || '';\nconst rawBody = JSON.stringify(inputData.body || inputData);\n\nconst expectedSignature = crypto\n  .createHmac('sha256', webhookSecret)\n  .update(rawBody)\n  .digest('hex');\n\nif (signature !== expectedSignature) {\n  throw new Error('❌ Firma Wix inválida — Posible request no autorizado');\n}\n\nreturn [{ json: { ...(inputData.body || inputData), _validated: true, _mode: 'production' } }];"
+      },
+      "id": "validate-signature",
+      "name": "Validar Firma Wix (HMAC)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [740, 460]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// NORMALIZACIÓN DE DATOS DEL CLIENTE\n// ══════════════════════════════════════════\n// Unifica la estructura de datos independientemente\n// de si la entrada viene de Wix, Airtable o test manual\n\nconst input = $input.first().json;\nlet clientData = {};\n\n// Detectar fuente\nconst isWix = input.event === 'purchase.completed' || input.data?.buyer;\nconst isAirtable = input.fields !== undefined;\n\nif (isWix) {\n  const buyer = input.data?.buyer || input.buyer || {};\n  clientData = {\n    nombre: `${buyer.firstName || ''} ${buyer.lastName || ''}`.trim() || 'Sin nombre',\n    email: (buyer.email || '').toLowerCase().trim(),\n    telefono: buyer.phone || '',\n    pais_origen: buyer.country || '',\n    fuente: 'Wix',\n    order_id: input.data?.order?.id || '',\n    producto: input.data?.product?.name || 'Consultoría Migratoria',\n    variante: input.data?.product?.variant || '60min'\n  };\n} else if (isAirtable) {\n  clientData = {\n    nombre: input.fields.nombre || input.fields.Name || '',\n    email: (input.fields.email || input.fields.Email || '').toLowerCase().trim(),\n    telefono: input.fields.telefono || input.fields.Phone || '',\n    pais_origen: input.fields.pais_origen || '',\n    fuente: 'Manual',\n    order_id: `MANUAL-${Date.now()}`,\n    producto: 'Consultoría Migratoria',\n    variante: input.fields.tipo_consulta || '60min'\n  };\n} else {\n  // Fallback genérico / testing\n  clientData = {\n    nombre: input.nombre || input.firstName || 'Cliente Test',\n    email: (input.email || 'test@australiapro.com').toLowerCase().trim(),\n    telefono: input.telefono || input.phone || '',\n    pais_origen: input.pais_origen || '',\n    fuente: input.fuente || 'Test',\n    order_id: input.order_id || `TEST-${Date.now()}`,\n    producto: 'Consultoría Migratoria',\n    variante: '60min'\n  };\n}\n\n// Validación básica\nif (!clientData.email || !clientData.email.includes('@')) {\n  throw new Error(`❌ Email inválido o vacío: \"${clientData.email}\"`);\n}\n\nclientData.timestamp = new Date().toISOString();\nclientData.status = 'Creado';\n\nreturn [{ json: clientData }];"
+      },
+      "id": "normalize-data",
+      "name": "Normalizar Datos del Cliente",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 580]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Clientes" },
+        "filterByFormula": "=LOWER({email}) = '{{ $json.email }}'",
+        "options": {}
+      },
+      "id": "search-client",
+      "name": "Airtable — Buscar Cliente por Email",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1200, 580],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "check-exists",
+              "leftValue": "={{ $json.length }}",
+              "rightValue": 0,
+              "operator": { "type": "number", "operation": "gt" }
+            }
+          ]
+        }
+      },
+      "id": "if-client-exists",
+      "name": "¿Cliente Existente?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1440, 580],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Clientes" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "nombre": "={{ $('Normalizar Datos del Cliente').item.json.nombre }}",
+            "email": "={{ $('Normalizar Datos del Cliente').item.json.email }}",
+            "telefono": "={{ $('Normalizar Datos del Cliente').item.json.telefono }}",
+            "pais_origen": "={{ $('Normalizar Datos del Cliente').item.json.pais_origen }}",
+            "fuente_captacion": "={{ $('Normalizar Datos del Cliente').item.json.fuente }}"
+          }
+        }
+      },
+      "id": "create-client",
+      "name": "Airtable — Crear Nuevo Cliente",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1700, 720],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extraer ID del cliente existente para linkear\nconst existingRecords = $input.first().json;\nconst clientRecord = Array.isArray(existingRecords) ? existingRecords[0] : existingRecords;\n\nreturn [{\n  json: {\n    client_airtable_id: clientRecord.id,\n    nombre: clientRecord.fields?.nombre || '',\n    email: clientRecord.fields?.email || '',\n    is_returning_client: true\n  }\n}];"
+      },
+      "id": "use-existing-client",
+      "name": "Usar Cliente Existente",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1700, 440],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Agentes" },
+        "filterByFormula": "AND({activo} = TRUE(), {carga_actual} < {max_carga_semanal})",
+        "sort": { "property": [{ "field": "carga_actual", "direction": "asc" }] },
+        "options": { "limit": 1 }
+      },
+      "id": "find-agent",
+      "name": "Airtable — Buscar Agente Disponible",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1960, 580],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// ASIGNACIÓN DE AGENTE (ROUND-ROBIN PONDERADO)\n// ══════════════════════════════════════════\n// En producción usa datos de Airtable.\n// En testing usa datos simulados.\n\nconst clientData = $('Normalizar Datos del Cliente').first().json;\n\n// Datos de agente (simulados para testing, en prod viene de Airtable)\nlet agente;\ntry {\n  const airtableAgent = $('Airtable — Buscar Agente Disponible').first().json;\n  agente = {\n    id: airtableAgent.id,\n    nombre: airtableAgent.fields?.nombre,\n    email: airtableAgent.fields?.email,\n    calendario_id: airtableAgent.fields?.calendario_id\n  };\n} catch(e) {\n  // Fallback de simulación\n  agente = {\n    id: 'AGT-001',\n    nombre: 'Ana Martínez',\n    email: 'ana@australiapro.com',\n    calendario_id: 'ana@australiapro.com'\n  };\n}\n\n// Calcular próximo slot disponible (48h, horario laboral)\nconst fechaSesion = new Date();\nfechaSesion.setHours(fechaSesion.getHours() + 48);\nfechaSesion.setMinutes(0, 0, 0);\nif (fechaSesion.getHours() < 9) fechaSesion.setHours(9);\nif (fechaSesion.getHours() >= 17) {\n  fechaSesion.setDate(fechaSesion.getDate() + 1);\n  fechaSesion.setHours(9);\n}\nwhile (fechaSesion.getDay() === 0 || fechaSesion.getDay() === 6) {\n  fechaSesion.setDate(fechaSesion.getDate() + 1);\n}\n\nconst fechaFin = new Date(fechaSesion);\nfechaFin.setMinutes(fechaFin.getMinutes() + 60);\n\nreturn [{\n  json: {\n    ...clientData,\n    agente,\n    fecha_sesion: fechaSesion.toISOString(),\n    fecha_fin: fechaFin.toISOString(),\n    consultoria_id: `CON-${Date.now().toString().slice(-8)}`\n  }\n}];"
+      },
+      "id": "assign-agent",
+      "name": "Asignar Agente (Round-Robin)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2200, 580]
+    },
+    {
+      "parameters": {
+        "resource": "event",
+        "operation": "create",
+        "calendarId": "={{ $json.agente.calendario_id }}",
+        "start": "={{ $json.fecha_sesion }}",
+        "end": "={{ $json.fecha_fin }}",
+        "additionalFields": {
+          "summary": "=Consultoría Migratoria — {{ $json.nombre }} | AustraliaPRO",
+          "description": "=📋 Consultoría: {{ $json.consultoria_id }}\n👤 Agente: {{ $json.agente.nombre }}\n📧 Cliente: {{ $json.nombre }} ({{ $json.email }})\n📞 Teléfono: {{ $json.telefono }}\n🌍 País: {{ $json.pais_origen }}\n📦 Fuente: {{ $json.fuente }}\n\n⚠️ Formulario diagnóstico pendiente.",
+          "conferenceDataVersion": 1,
+          "guestsCanModify": false,
+          "sendUpdates": "all"
+        }
+      },
+      "id": "google-calendar",
+      "name": "Google Calendar — Crear Evento + Meet",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 3,
+      "position": [2460, 580],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// EXTRAER DATOS DE GOOGLE CALENDAR\n// ══════════════════════════════════════════\n// Extrae meet_url y event_id del response de Calendar\n\nconst data = $('Asignar Agente (Round-Robin)').first().json;\n\nlet meetUrl, calendarEventId;\ntry {\n  const calendarResponse = $('Google Calendar — Crear Evento + Meet').first().json;\n  meetUrl = calendarResponse.conferenceData?.entryPoints?.[0]?.uri || calendarResponse.hangoutLink || '';\n  calendarEventId = calendarResponse.id || '';\n} catch(e) {\n  // Fallback simulado\n  meetUrl = `https://meet.google.com/aup-${data.consultoria_id.toLowerCase()}`;\n  calendarEventId = `evt_sim_${Date.now()}`;\n}\n\nreturn [{\n  json: {\n    ...data,\n    meet_url: meetUrl,\n    calendar_event_id: calendarEventId\n  }\n}];"
+      },
+      "id": "extract-meet",
+      "name": "Extraer Meet URL + Event ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2700, 580]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Consultorías" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "consultoria_id": "={{ $json.consultoria_id }}",
+            "status": "Creado",
+            "fecha_sesion": "={{ $json.fecha_sesion }}",
+            "meet_url": "={{ $json.meet_url }}",
+            "calendar_event_id": "={{ $json.calendar_event_id }}",
+            "fuente": "={{ $json.fuente }}",
+            "order_id": "={{ $json.order_id }}",
+            "formulario_completado": false,
+            "no_show_count": 0
+          }
+        }
+      },
+      "id": "save-consultoria",
+      "name": "Airtable — Guardar Consultoría",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [2940, 460],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// GENERAR URL DEL FORMULARIO DIAGNÓSTICO\n// ══════════════════════════════════════════\n// Crea un link pre-filled para Tally.so / Fillout\n\nconst data = $input.first().json;\n\nconst formBaseUrl = 'https://tally.so/r/australiapro-diagnostico';\nconst params = new URLSearchParams({\n  consultoria_id: data.consultoria_id,\n  nombre: data.nombre,\n  email: data.email,\n  pais_origen: data.pais_origen || ''\n});\n\nreturn [{\n  json: {\n    ...data,\n    form_url: `${formBaseUrl}?${params.toString()}`\n  }\n}];"
+      },
+      "id": "generate-form",
+      "name": "Generar Link Formulario Diagnóstico",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2940, 700]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// PREPARAR EMAIL DE CONFIRMACIÓN\n// ══════════════════════════════════════════\n// Genera HTML profesional para el email de confirmación\n\nconst data = $input.first().json;\n\nconst fecha = new Date(data.fecha_sesion);\nconst fechaStr = fecha.toLocaleDateString('es-ES', {\n  weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'\n});\nconst horaStr = fecha.toLocaleTimeString('es-ES', {\n  hour: '2-digit', minute: '2-digit'\n});\n\nconst html = `<!DOCTYPE html>\n<html><head><style>\n  body{font-family:'Segoe UI',Arial,sans-serif;background:#f0f2f5;margin:0;padding:20px}\n  .card{max-width:600px;margin:0 auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,0.08)}\n  .header{background:linear-gradient(135deg,#1a365d,#2563eb);padding:40px 32px;text-align:center}\n  .header h1{color:#fff;margin:0;font-size:26px;font-weight:700}\n  .header p{color:#93c5fd;margin:8px 0 0;font-size:15px}\n  .body{padding:32px}\n  .greeting{font-size:20px;color:#1a365d;margin-bottom:12px;font-weight:600}\n  .info{background:#eff6ff;border-left:4px solid #2563eb;border-radius:8px;padding:16px 20px;margin:16px 0}\n  .info .label{font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px}\n  .info .value{font-size:17px;color:#1e3a5f;font-weight:600}\n  .btn{display:inline-block;padding:14px 36px;border-radius:10px;text-decoration:none;font-weight:700;font-size:15px;margin:6px}\n  .btn-primary{background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff!important}\n  .btn-green{background:linear-gradient(135deg,#059669,#047857);color:#fff!important}\n  .cta{text-align:center;margin:28px 0}\n  .steps{margin:20px 0}\n  .step{display:flex;align-items:flex-start;margin:10px 0}\n  .step-n{background:#2563eb;color:#fff;border-radius:50%;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;margin-right:12px;flex-shrink:0}\n  .step-t{color:#374151;line-height:1.5}\n  .footer{background:#f9fafb;padding:20px;text-align:center;border-top:1px solid #e5e7eb}\n  .footer p{color:#9ca3af;font-size:11px;margin:3px 0}\n</style></head><body>\n<div class=\"card\">\n  <div class=\"header\">\n    <h1>🇦🇺 AustraliaPRO</h1>\n    <p>Consultoría migratoria confirmada</p>\n  </div>\n  <div class=\"body\">\n    <p class=\"greeting\">¡Hola ${data.nombre}!</p>\n    <p>Tu consultoría ha sido programada exitosamente:</p>\n    <div class=\"info\"><div class=\"label\">📅 Fecha</div><div class=\"value\">${fechaStr}</div></div>\n    <div class=\"info\"><div class=\"label\">🕐 Hora</div><div class=\"value\">${horaStr}</div></div>\n    <div class=\"info\"><div class=\"label\">👤 Agente</div><div class=\"value\">${data.agente.nombre}</div></div>\n    <div class=\"info\"><div class=\"label\">🔗 Google Meet</div><div class=\"value\"><a href=\"${data.meet_url}\">${data.meet_url}</a></div></div>\n    <div class=\"info\"><div class=\"label\">📋 ID</div><div class=\"value\">${data.consultoria_id}</div></div>\n    <h3>📋 Próximos pasos:</h3>\n    <div class=\"steps\">\n      <div class=\"step\"><div class=\"step-n\">1</div><div class=\"step-t\"><strong>Completa el formulario diagnóstico</strong> para preparar tu sesión.</div></div>\n      <div class=\"step\"><div class=\"step-n\">2</div><div class=\"step-t\"><strong>Conéctate puntualmente</strong> al Google Meet indicado.</div></div>\n      <div class=\"step\"><div class=\"step-n\">3</div><div class=\"step-t\"><strong>Ten a mano</strong> tu pasaporte y documentos migratorios.</div></div>\n    </div>\n    <div class=\"cta\">\n      <a href=\"${data.form_url}\" class=\"btn btn-primary\">📝 Completar Formulario</a>\n      <a href=\"${data.meet_url}\" class=\"btn btn-green\">🎥 Link de la Sesión</a>\n    </div>\n  </div>\n  <div class=\"footer\">\n    <p>AustraliaPRO — Consultoría Migratoria Profesional</p>\n    <p>Responde a este correo para reprogramar.</p>\n    <p>REF: ${data.consultoria_id}</p>\n  </div>\n</div></body></html>`;\n\nreturn [{\n  json: {\n    ...data,\n    email_to: data.email,\n    email_subject: `✅ Consultoría Confirmada — ${fechaStr} ${horaStr} | AustraliaPRO`,\n    email_html: html\n  }\n}];"
+      },
+      "id": "prepare-email",
+      "name": "Preparar Email de Confirmación",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3200, 580]
+    },
+    {
+      "parameters": {
+        "fromEmail": "consultoria@australiapro.com",
+        "toEmail": "={{ $json.email_to }}",
+        "subject": "={{ $json.email_subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.email_html }}",
+        "options": { "replyTo": "soporte@australiapro.com" }
+      },
+      "id": "send-email",
+      "name": "SendGrid — Enviar Email Confirmación",
+      "type": "n8n-nodes-base.sendGrid",
+      "typeVersion": 1,
+      "position": [3460, 460],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"consultoria_id\": \"{{ $json.consultoria_id }}\",\n  \"agente\": \"{{ $json.agente.nombre }}\",\n  \"fecha_sesion\": \"{{ $json.fecha_sesion }}\",\n  \"meet_url\": \"{{ $json.meet_url }}\",\n  \"form_url\": \"{{ $json.form_url }}\",\n  \"status\": \"Creado\"\n}",
+        "options": { "responseCode": 201 }
+      },
+      "id": "webhook-response",
+      "name": "Respuesta Webhook (201)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [3460, 700]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// LOG & RESUMEN FINAL\n// ══════════════════════════════════════════\nconst d = $input.first().json;\nconsole.log(`✅ Consultoría ${d.consultoria_id} creada para ${d.nombre} (${d.email})`);\nconsole.log(`   Agente: ${d.agente.nombre} | Sesión: ${d.fecha_sesion}`);\nreturn [$input.first()];"
+      },
+      "id": "log-final",
+      "name": "Log & Resumen Final",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3700, 580]
+    },
+    {
+      "parameters": {
+        "content": "## 🔵 TRIGGERS DE ENTRADA\n\n**Webhook Wix:** Recibe la compra desde el checkout de Wix (POST con datos del buyer).\n\n**Airtable Trigger:** Detecta registros manuales creados por el equipo interno con status = \"Creado\".\n\nAmbos triggers convergen en el flujo de normalización.",
+        "width": 360, "height": 280, "color": 4
+      },
+      "id": "note-triggers",
+      "name": "Sticky Note — Triggers",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [140, 280]
+    },
+    {
+      "parameters": {
+        "content": "## 🔄 CONVERSIÓN DE DATOS\n\n**Convert Binary → JSON:** El webhook puede recibir el body como data binaria. Este nodo convierte a JSON legible.\n\n**Validar Firma:** Verifica la firma HMAC-SHA256 de Wix para asegurar que el request es legítimo. En modo test, se omite.",
+        "width": 360, "height": 250, "color": 6
+      },
+      "id": "note-conversion",
+      "name": "Sticky Note — Conversión",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [420, 200]
+    },
+    {
+      "parameters": {
+        "content": "## 📋 NORMALIZACIÓN + DEDUPLICACIÓN\n\n**Normalizar:** Unifica la estructura de datos de Wix, Airtable o test en un formato estándar.\n\n**Buscar por Email:** Verifica si el cliente ya existe en Airtable (evita duplicados).\n\n**IF ¿Existe?:** Si existe, usa el registro; si no, crea uno nuevo.",
+        "width": 420, "height": 250, "color": 3
+      },
+      "id": "note-normalization",
+      "name": "Sticky Note — Normalización",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [860, 320]
+    },
+    {
+      "parameters": {
+        "content": "## 👤 ASIGNACIÓN DE AGENTE\n\n**Buscar Agente:** Consulta Airtable filtrando agentes activos con carga < máximo, ordenados de menor a mayor.\n\n**Round-Robin:** Asigna al agente con MENOR carga actual. Calcula el próximo slot disponible (48h, horario laboral Lun-Vie 9am-5pm).\n\nGenera el `consultoria_id` único.",
+        "width": 380, "height": 280, "color": 1
+      },
+      "id": "note-assignment",
+      "name": "Sticky Note — Asignación",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1880, 300]
+    },
+    {
+      "parameters": {
+        "content": "## 📅 GOOGLE CALENDAR + MEET\n\n**Crear Evento:** Crea un evento en el calendario del agente con conferencia Google Meet automática.\n\n**Extraer Meet URL:** Parsea la respuesta de Calendar para obtener el link de Meet y el Event ID (necesario para futuras cancelaciones o reprogramaciones).",
+        "width": 380, "height": 250, "color": 2
+      },
+      "id": "note-calendar",
+      "name": "Sticky Note — Calendar",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [2360, 300]
+    },
+    {
+      "parameters": {
+        "content": "## 💾 PERSISTENCIA + FORMULARIO\n\n**Guardar Consultoría:** Crea el registro en la tabla Consultorías de Airtable con todos los datos generados (ID, meet_url, fecha, agente, status).\n\n**Generar Formulario:** Crea un link pre-filled de Tally.so/Fillout con los datos del cliente para que complete el diagnóstico pre-sesión.",
+        "width": 340, "height": 300, "color": 5
+      },
+      "id": "note-persistence",
+      "name": "Sticky Note — Persistencia",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [2840, 220]
+    },
+    {
+      "parameters": {
+        "content": "## ✉️ NOTIFICACIÓN + RESPUESTA\n\n**Email (SendGrid):** Envía email HTML profesional al cliente con: fecha, agente, link Meet, link formulario.\n\n**Respuesta Webhook:** Retorna JSON al sistema que llamó (Wix) confirmando la creación.\n\n**Log:** Registra la operación en consola para auditoría.",
+        "width": 360, "height": 280, "color": 7
+      },
+      "id": "note-notification",
+      "name": "Sticky Note — Notificación",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [3340, 220]
+    }
+  ],
+  "connections": {
+    "Webhook Wix Purchase": {
+      "main": [[{ "node": "Convertir Binary a JSON", "type": "main", "index": 0 }]]
+    },
+    "Airtable — Registro Manual": {
+      "main": [[{ "node": "Normalizar Datos del Cliente", "type": "main", "index": 0 }]]
+    },
+    "Convertir Binary a JSON": {
+      "main": [[{ "node": "Validar Firma Wix (HMAC)", "type": "main", "index": 0 }]]
+    },
+    "Validar Firma Wix (HMAC)": {
+      "main": [[{ "node": "Normalizar Datos del Cliente", "type": "main", "index": 0 }]]
+    },
+    "Normalizar Datos del Cliente": {
+      "main": [[{ "node": "Airtable — Buscar Cliente por Email", "type": "main", "index": 0 }]]
+    },
+    "Airtable — Buscar Cliente por Email": {
+      "main": [[{ "node": "¿Cliente Existente?", "type": "main", "index": 0 }]]
+    },
+    "¿Cliente Existente?": {
+      "main": [
+        [{ "node": "Usar Cliente Existente", "type": "main", "index": 0 }],
+        [{ "node": "Airtable — Crear Nuevo Cliente", "type": "main", "index": 0 }]
+      ]
+    },
+    "Airtable — Crear Nuevo Cliente": {
+      "main": [[{ "node": "Airtable — Buscar Agente Disponible", "type": "main", "index": 0 }]]
+    },
+    "Usar Cliente Existente": {
+      "main": [[{ "node": "Airtable — Buscar Agente Disponible", "type": "main", "index": 0 }]]
+    },
+    "Airtable — Buscar Agente Disponible": {
+      "main": [[{ "node": "Asignar Agente (Round-Robin)", "type": "main", "index": 0 }]]
+    },
+    "Asignar Agente (Round-Robin)": {
+      "main": [[{ "node": "Google Calendar — Crear Evento + Meet", "type": "main", "index": 0 }]]
+    },
+    "Google Calendar — Crear Evento + Meet": {
+      "main": [[{ "node": "Extraer Meet URL + Event ID", "type": "main", "index": 0 }]]
+    },
+    "Extraer Meet URL + Event ID": {
+      "main": [[
+        { "node": "Airtable — Guardar Consultoría", "type": "main", "index": 0 },
+        { "node": "Generar Link Formulario Diagnóstico", "type": "main", "index": 0 }
+      ]]
+    },
+    "Generar Link Formulario Diagnóstico": {
+      "main": [[{ "node": "Preparar Email de Confirmación", "type": "main", "index": 0 }]]
+    },
+    "Preparar Email de Confirmación": {
+      "main": [[
+        { "node": "SendGrid — Enviar Email Confirmación", "type": "main", "index": 0 },
+        { "node": "Respuesta Webhook (201)", "type": "main", "index": 0 },
+        { "node": "Log & Resumen Final", "type": "main", "index": 0 }
+      ]]
+    }
+  },
+  "settings": { "executionOrder": "v1", "saveManualExecutions": true, "callerPolicy": "workflowsFromSameOwner" },
+  "tags": [{ "name": "AustraliaPRO" }, { "name": "Production" }]
+}

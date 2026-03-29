@@ -1,0 +1,475 @@
+{
+  "name": "AustraliaPRO — No-Shows, Reprogramaciones & Derivaciones",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 5 }] }
+      },
+      "id": "cron-noshow",
+      "name": "Cron — Cada 5 Minutos",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [260, 360]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Consultorías" },
+        "filterByFormula": "AND({status} = 'Confirmado', DATETIME_DIFF(NOW(), {fecha_sesion}, 'minutes') > 15, {procesado_noshow} != TRUE())",
+        "options": {}
+      },
+      "id": "find-noshows",
+      "name": "Airtable — Consultas con No-Show (+15min)",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [540, 360],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "split-noshows",
+      "name": "Procesar Uno por Uno",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [800, 360]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// VERIFICAR CONTADOR DE NO-SHOWS\n// ══════════════════════════════════════════\n// Política de 2 strikes:\n// 1er no-show → Reprogramar + Warning\n// 2do no-show → Cancelar + Reembolso parcial\n\nconst record = $input.first().json;\nconst noShowCount = (record.fields?.no_show_count || record.no_show_count || 0) + 1;\n\nreturn [{\n  json: {\n    ...record,\n    no_show_count: noShowCount,\n    is_second_noshow: noShowCount >= 2,\n    consultoria_id: record.fields?.consultoria_id || record.consultoria_id || 'UNKNOWN',\n    cliente_email: record.fields?.cliente_email || record.email || '',\n    cliente_nombre: record.fields?.cliente_nombre || record.nombre || '',\n    agente_nombre: record.fields?.agente_nombre || record.agente_nombre || '',\n    record_id: record.id || ''\n  }\n}];"
+      },
+      "id": "check-noshow-count",
+      "name": "Verificar # No-Shows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1060, 360]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "is-second",
+              "leftValue": "={{ $json.is_second_noshow }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ]
+        }
+      },
+      "id": "if-second-noshow",
+      "name": "¿2do No-Show?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1320, 360]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Consultorías" },
+        "id": "={{ $json.record_id }}",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "Cancelado — No-Show",
+            "no_show_count": "={{ $json.no_show_count }}",
+            "procesado_noshow": true,
+            "notas_sistema": "=Cancelado automáticamente por 2do no-show. {{ new Date().toISOString() }}"
+          }
+        }
+      },
+      "id": "cancel-noshow",
+      "name": "Airtable — Cancelar (2do Strike)",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1600, 220],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "resource": "event",
+        "operation": "delete",
+        "calendarId": "={{ $json.agente_calendario_id || 'primary' }}",
+        "eventId": "={{ $json.calendar_event_id }}"
+      },
+      "id": "delete-calendar-cancel",
+      "name": "Google Calendar — Cancelar Evento",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 3,
+      "position": [1880, 220],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "fromEmail": "consultoria@australiapro.com",
+        "toEmail": "={{ $json.cliente_email }}",
+        "subject": "=⚠️ Consultoría Cancelada — {{ $json.consultoria_id }} | AustraliaPRO",
+        "emailFormat": "html",
+        "html": "=<div style=\"font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px\">\n<h2 style=\"color:#dc2626\">⚠️ Consultoría Cancelada</h2>\n<p>Hola {{ $json.cliente_nombre }},</p>\n<p>Lamentamos informarte que tu consultoría <strong>{{ $json.consultoria_id }}</strong> ha sido <strong>cancelada</strong> debido a que no te presentaste a la sesión programada por segunda vez.</p>\n<p>Si deseas reagendar, puedes adquirir una nueva consultoría en nuestro sitio web.</p>\n<p>Para solicitar reembolso parcial, contacta a <a href=\"mailto:soporte@australiapro.com\">soporte@australiapro.com</a>.</p>\n<hr>\n<p style=\"color:#9ca3af;font-size:12px\">AustraliaPRO — Consultoría Migratoria Profesional</p>\n</div>"
+      },
+      "id": "email-cancel",
+      "name": "SendGrid — Email Cancelación",
+      "type": "n8n-nodes-base.sendGrid",
+      "typeVersion": 1,
+      "position": [2160, 220],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Consultorías" },
+        "id": "={{ $json.record_id }}",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "Reprogramar — No-Show",
+            "no_show_count": "={{ $json.no_show_count }}",
+            "procesado_noshow": true,
+            "notas_sistema": "=1er no-show registrado. Reprogramación automática. {{ new Date().toISOString() }}"
+          }
+        }
+      },
+      "id": "reschedule-noshow",
+      "name": "Airtable — Marcar para Reprogramar",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1600, 500],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "fromEmail": "consultoria@australiapro.com",
+        "toEmail": "={{ $json.cliente_email }}",
+        "subject": "=📅 Reprogramemos tu consultoría — {{ $json.consultoria_id }} | AustraliaPRO",
+        "emailFormat": "html",
+        "html": "=<div style=\"font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px\">\n<h2 style=\"color:#d97706\">📅 Tu sesión necesita reprogramarse</h2>\n<p>Hola {{ $json.cliente_nombre }},</p>\n<p>Notamos que no pudiste asistir a tu consultoría programada (<strong>{{ $json.consultoria_id }}</strong>).</p>\n<p>No te preocupes — queremos reprogramar tu sesión. Por favor responde a este correo indicando 2-3 horarios que te convengan.</p>\n<p style=\"background:#fef3c7;padding:12px;border-radius:8px;border-left:4px solid #d97706\">⚠️ <strong>Importante:</strong> Si no asistes a la próxima sesión, la consultoría será cancelada automáticamente.</p>\n<hr>\n<p style=\"color:#9ca3af;font-size:12px\">AustraliaPRO — Consultoría Migratoria Profesional</p>\n</div>"
+      },
+      "id": "email-reschedule",
+      "name": "SendGrid — Email Reprogramación",
+      "type": "n8n-nodes-base.sendGrid",
+      "typeVersion": 1,
+      "position": [1880, 500],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "consultoria-reschedule",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-reschedule",
+      "name": "Webhook — Reprogramar Sesión",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [260, 780],
+      "webhookId": "consultoria-reschedule"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// VALIDAR Y PREPARAR REPROGRAMACIÓN\n// ══════════════════════════════════════════\n\nconst input = $input.first().json;\nconst body = input.body || input;\n\nconst consultoriaId = body.consultoria_id;\nconst nuevaFecha = body.nueva_fecha;\nconst motivo = body.motivo || 'Reprogramación solicitada';\n\nif (!consultoriaId || !nuevaFecha) {\n  throw new Error('❌ Datos incompletos: consultoria_id y nueva_fecha son requeridos');\n}\n\nconst fecha = new Date(nuevaFecha);\nif (isNaN(fecha.getTime())) {\n  throw new Error('❌ Fecha inválida: ' + nuevaFecha);\n}\n\nconst fechaFin = new Date(fecha);\nfechaFin.setMinutes(fechaFin.getMinutes() + 60);\n\nreturn [{\n  json: {\n    consultoria_id: consultoriaId,\n    nueva_fecha: fecha.toISOString(),\n    nueva_fecha_fin: fechaFin.toISOString(),\n    motivo\n  }\n}];"
+      },
+      "id": "validate-reschedule",
+      "name": "Validar Datos de Reprogramación",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [520, 780]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Consultorías" },
+        "filterByFormula": "={consultoria_id} = '{{ $json.consultoria_id }}'",
+        "options": {}
+      },
+      "id": "find-consultoria-resched",
+      "name": "Airtable — Buscar Consultoría",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [780, 780],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "resource": "event",
+        "operation": "delete",
+        "calendarId": "primary",
+        "eventId": "={{ $json.fields.calendar_event_id || $json.calendar_event_id }}"
+      },
+      "id": "delete-old-event",
+      "name": "Google Calendar — Borrar Evento Anterior",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 3,
+      "position": [1060, 780],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "resource": "event",
+        "operation": "create",
+        "calendarId": "primary",
+        "start": "={{ $('Validar Datos de Reprogramación').item.json.nueva_fecha }}",
+        "end": "={{ $('Validar Datos de Reprogramación').item.json.nueva_fecha_fin }}",
+        "additionalFields": {
+          "summary": "=Consultoría Migratoria (REPROGRAMADA) — {{ $json.fields.cliente_nombre || 'Cliente' }} | AustraliaPRO",
+          "conferenceDataVersion": 1,
+          "sendUpdates": "all"
+        }
+      },
+      "id": "create-new-event",
+      "name": "Google Calendar — Nuevo Evento",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 3,
+      "position": [1320, 780],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Consultorías" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "Reprogramado",
+            "fecha_sesion": "={{ $('Validar Datos de Reprogramación').item.json.nueva_fecha }}",
+            "procesado_noshow": false
+          }
+        }
+      },
+      "id": "update-reschedule",
+      "name": "Airtable — Actualizar Consultoría",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1600, 780],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"consultoria_id\": \"{{ $('Validar Datos de Reprogramación').item.json.consultoria_id }}\",\n  \"nueva_fecha\": \"{{ $('Validar Datos de Reprogramación').item.json.nueva_fecha }}\",\n  \"status\": \"Reprogramado\"\n}",
+        "options": { "responseCode": 200 }
+      },
+      "id": "response-reschedule",
+      "name": "Respuesta Reprogramación",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1880, 780]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "consultoria-referral",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-referral",
+      "name": "Webhook — Derivar Caso",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [260, 1100],
+      "webhookId": "consultoria-referral"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════\n// CLASIFICAR TIPO DE DERIVACIÓN\n// ══════════════════════════════════════════\n// Tipos: legal_complejo, salud, empresarial, regional\n\nconst input = $input.first().json;\nconst body = input.body || input;\n\nconst tiposDeriv = {\n  'legal_complejo': { equipo: 'Equipo Legal Senior', canal_slack: '#legal-escalations', prioridad: 'Alta' },\n  'salud': { equipo: 'Equipo Médico/Salud', canal_slack: '#health-referrals', prioridad: 'Media' },\n  'empresarial': { equipo: 'Equipo de Negocios', canal_slack: '#business-referrals', prioridad: 'Media' },\n  'regional': { equipo: 'Equipo Regional Especializado', canal_slack: '#regional-referrals', prioridad: 'Normal' }\n};\n\nconst tipo = body.tipo_derivacion || 'regional';\nconst config = tiposDeriv[tipo] || tiposDeriv.regional;\n\nreturn [{\n  json: {\n    consultoria_id: body.consultoria_id || 'UNKNOWN',\n    cliente_nombre: body.cliente_nombre || '',\n    cliente_email: body.cliente_email || '',\n    agente_origen: body.agente_nombre || '',\n    tipo_derivacion: tipo,\n    motivo: body.motivo || '',\n    notas_adicionales: body.notas || '',\n    ...config,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "classify-referral",
+      "name": "Clasificar Derivación",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [540, 1100]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "base": { "__rl": true, "mode": "id", "value": "={{ $env.AIRTABLE_BASE_ID }}" },
+        "table": { "__rl": true, "mode": "id", "value": "Consultorías" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "Derivado",
+            "equipo_derivado": "={{ $json.equipo }}",
+            "notas_sistema": "=Derivado a {{ $json.equipo }} por {{ $json.agente_origen }}. Motivo: {{ $json.motivo }}. {{ $json.timestamp }}"
+          }
+        }
+      },
+      "id": "update-referral",
+      "name": "Airtable — Marcar como Derivado",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [800, 1100],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "channel": "={{ $json.canal_slack }}",
+        "text": "=🔀 *CASO DERIVADO* ({{ $json.prioridad }})\n\n📋 Consultoría: {{ $json.consultoria_id }}\n👤 Cliente: {{ $json.cliente_nombre }}\n📧 Email: {{ $json.cliente_email }}\n👨‍💼 Agente origen: {{ $json.agente_origen }}\n📂 Tipo: {{ $json.tipo_derivacion }}\n📝 Motivo: {{ $json.motivo }}\n📎 Notas: {{ $json.notas_adicionales }}\n\n⏰ {{ $json.timestamp }}",
+        "otherOptions": {}
+      },
+      "id": "slack-referral",
+      "name": "Slack — Notificar Equipo Destino",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1060, 1100],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "fromEmail": "consultoria@australiapro.com",
+        "toEmail": "={{ $json.cliente_email }}",
+        "subject": "=📋 Actualización sobre tu consultoría — {{ $json.consultoria_id }}",
+        "emailFormat": "html",
+        "html": "=<div style=\"font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px\">\n<h2 style=\"color:#2563eb\">📋 Actualización de tu caso</h2>\n<p>Hola {{ $json.cliente_nombre }},</p>\n<p>Tu caso requiere atención especializada de nuestro <strong>{{ $json.equipo }}</strong>.</p>\n<p>Un miembro del equipo se pondrá en contacto contigo en las próximas <strong>24-48 horas</strong> para darte seguimiento personalizado.</p>\n<p><strong>No necesitas hacer nada adicional.</strong> Tu caso ya fue transferido con toda la documentación.</p>\n<hr>\n<p style=\"color:#9ca3af;font-size:12px\">AustraliaPRO — Consultoría Migratoria Profesional</p>\n</div>"
+      },
+      "id": "email-referral",
+      "name": "SendGrid — Email Derivación",
+      "type": "n8n-nodes-base.sendGrid",
+      "typeVersion": 1,
+      "position": [1320, 1100],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"consultoria_id\": \"{{ $json.consultoria_id }}\",\n  \"derivado_a\": \"{{ $json.equipo }}\",\n  \"prioridad\": \"{{ $json.prioridad }}\"\n}",
+        "options": { "responseCode": 200 }
+      },
+      "id": "response-referral",
+      "name": "Respuesta Derivación",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1600, 1100]
+    },
+    {
+      "parameters": {
+        "content": "## ⏰ DETECCIÓN DE NO-SHOWS\n\n**Cron (5 min):** Escanea continuamente Airtable.\n\n**Filtro:** Consultas con status \"Confirmado\" cuya `fecha_sesion` ya pasó hace +15 minutos.\n\n**Política 2-Strikes:**\n- 🟡 1er no-show → Reprogramar\n- 🔴 2do no-show → Cancelar",
+        "width": 380, "height": 300, "color": 1
+      },
+      "id": "note-noshow",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, 100]
+    },
+    {
+      "parameters": {
+        "content": "## 🔴 CANCELACIÓN (2do No-Show)\n\n1. **Airtable:** Actualiza status a \"Cancelado — No-Show\"\n2. **Google Calendar:** Elimina el evento\n3. **Email:** Notifica al cliente sobre la cancelación y opciones de reembolso\n\nPolítica: El cliente debe adquirir una nueva consultoría si desea continuar.",
+        "width": 380, "height": 260, "color": 7
+      },
+      "id": "note-cancel",
+      "name": "Sticky Note1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1500, 0]
+    },
+    {
+      "parameters": {
+        "content": "## 🟡 REPROGRAMACIÓN (1er No-Show)\n\n1. **Airtable:** Marca para reprogramar + incrementa contador\n2. **Email:** Solicita al cliente nuevos horarios\n3. **Warning:** Advierte que otro no-show causará cancelación",
+        "width": 380, "height": 220, "color": 5
+      },
+      "id": "note-reschedule",
+      "name": "Sticky Note2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1500, 730]
+    },
+    {
+      "parameters": {
+        "content": "## 📅 FLUJO DE REPROGRAMACIÓN MANUAL\n\n**Webhook POST** `/consultoria-reschedule`\n\nRecibe: `consultoria_id`, `nueva_fecha`, `motivo`\n\n1. Valida datos y fecha\n2. Busca la consultoría en Airtable\n3. Borra el evento anterior de Google Calendar\n4. Crea un nuevo evento con nuevo Meet\n5. Actualiza Airtable con nueva fecha y status\n\n⚠️ Usa el mismo consultoria_id para mantener trazabilidad.",
+        "width": 400, "height": 340, "color": 4
+      },
+      "id": "note-manual-reschedule",
+      "name": "Sticky Note3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, 600]
+    },
+    {
+      "parameters": {
+        "content": "## 🔀 DERIVACIONES A EQUIPOS ESPECIALIZADOS\n\n**Webhook POST** `/consultoria-referral`\n\nTipos disponibles:\n- `legal_complejo` → Equipo Legal Senior (Prioridad Alta)\n- `salud` → Equipo Médico/Health (Prioridad Media)\n- `empresarial` → Equipo de Negocios\n- `regional` → Equipo Regional\n\nNotifica via Slack + Email, actualiza Airtable.",
+        "width": 380, "height": 320, "color": 2
+      },
+      "id": "note-referral",
+      "name": "Sticky Note4",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, 920]
+    }
+  ],
+  "connections": {
+    "Cron — Cada 5 Minutos": {
+      "main": [[{ "node": "Airtable — Consultas con No-Show (+15min)", "type": "main", "index": 0 }]]
+    },
+    "Airtable — Consultas con No-Show (+15min)": {
+      "main": [[{ "node": "Procesar Uno por Uno", "type": "main", "index": 0 }]]
+    },
+    "Procesar Uno por Uno": {
+      "main": [
+        [{ "node": "Verificar # No-Shows", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Verificar # No-Shows": {
+      "main": [[{ "node": "¿2do No-Show?", "type": "main", "index": 0 }]]
+    },
+    "¿2do No-Show?": {
+      "main": [
+        [{ "node": "Airtable — Cancelar (2do Strike)", "type": "main", "index": 0 }],
+        [{ "node": "Airtable — Marcar para Reprogramar", "type": "main", "index": 0 }]
+      ]
+    },
+    "Airtable — Cancelar (2do Strike)": {
+      "main": [[{ "node": "Google Calendar — Cancelar Evento", "type": "main", "index": 0 }]]
+    },
+    "Google Calendar — Cancelar Evento": {
+      "main": [[{ "node": "SendGrid — Email Cancelación", "type": "main", "index": 0 }]]
+    },
+    "Airtable — Marcar para Reprogramar": {
+      "main": [[{ "node": "SendGrid — Email Reprogramación", "type": "main", "index": 0 }]]
+    },
+    "Webhook — Reprogramar Sesión": {
+      "main": [[{ "node": "Validar Datos de Reprogramación", "type": "main", "index": 0 }]]
+    },
+    "Validar Datos de Reprogramación": {
+      "main": [[{ "node": "Airtable — Buscar Consultoría", "type": "main", "index": 0 }]]
+    },
+    "Airtable — Buscar Consultoría": {
+      "main": [[{ "node": "Google Calendar — Borrar Evento Anterior", "type": "main", "index": 0 }]]
+    },
+    "Google Calendar — Borrar Evento Anterior": {
+      "main": [[{ "node": "Google Calendar — Nuevo Evento", "type": "main", "index": 0 }]]
+    },
+    "Google Calendar — Nuevo Evento": {
+      "main": [[{ "node": "Airtable — Actualizar Consultoría", "type": "main", "index": 0 }]]
+    },
+    "Airtable — Actualizar Consultoría": {
+      "main": [[{ "node": "Respuesta Reprogramación", "type": "main", "index": 0 }]]
+    },
+    "Webhook — Derivar Caso": {
+      "main": [[{ "node": "Clasificar Derivación", "type": "main", "index": 0 }]]
+    },
+    "Clasificar Derivación": {
+      "main": [[{ "node": "Airtable — Marcar como Derivado", "type": "main", "index": 0 }]]
+    },
+    "Airtable — Marcar como Derivado": {
+      "main": [[{ "node": "Slack — Notificar Equipo Destino", "type": "main", "index": 0 }]]
+    },
+    "Slack — Notificar Equipo Destino": {
+      "main": [[{ "node": "SendGrid — Email Derivación", "type": "main", "index": 0 }]]
+    },
+    "SendGrid — Email Derivación": {
+      "main": [[{ "node": "Respuesta Derivación", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1", "saveManualExecutions": true },
+  "tags": [{ "name": "AustraliaPRO" }, { "name": "Exceptions" }]
+}

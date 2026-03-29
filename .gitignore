@@ -1,0 +1,16 @@
+# Environment variables (NUNCA subir)
+.env
+
+# n8n data volume
+n8n_data/
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+
+# Shared temp files
+shared/tmp/
